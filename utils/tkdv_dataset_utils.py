@@ -101,6 +101,8 @@ def build_tkdv_dataset(
     for d in sub_datasets:
         d.inp_mean = inp_mean
         d.inp_var  = inp_var
+        d.base_dataset.inp_mean = inp_mean
+        d.base_dataset.inp_var  = inp_var
 
     dataset = ConcatDataset(sub_datasets)
 
