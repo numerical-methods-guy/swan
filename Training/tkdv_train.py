@@ -301,11 +301,15 @@ def main():
     )
 
     # Overwrite val stats with train stats so both datasets use identical normalization.
+    # Must propagate to sub.base_dataset: MultiStepTKdVDataset.__getitem__ reads
+    # self.base_dataset.inp_mean (TKdVPDEDataset), not self.inp_mean.
     for attr in ("inp_mean", "inp_var"):
         val = getattr(train_dataset, attr)
         setattr(val_dataset, attr, val)
         for sub in val_dataset.datasets:
             setattr(sub, attr, val)
+            if hasattr(sub, "base_dataset"):
+                setattr(sub.base_dataset, attr, val)
 
     # Save normalization stats alongside checkpoints.
     stats_save_dir = config["training"]["save_dir"]

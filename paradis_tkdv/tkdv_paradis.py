@@ -12,9 +12,6 @@ from paradis_tkdv.tkdv_blocks import GMBlock, SepConv
 from paradis_tkdv.tkdv_padding import PeriodicPadding1D
 
 
-def get_scaled_timestep(original_timestep_seconds: float) -> float:
-    return original_timestep_seconds * 7.29212e-5
-
 
 _ACTIVATIONS = {
     "SiLU": nn.SiLU,
@@ -48,7 +45,7 @@ class ParadisTKdV(nn.Module):
         bias_channels = model_config.get("bias_channels", 4)
 
         self.num_layers = max(1, model_config["num_layers"])
-        self.dt = get_scaled_timestep(model_config["base_dt"]) / self.num_layers
+        self.dt = model_config["base_dt"] / self.num_layers
 
         # Input projection
         self.activation_function = _get_activation_cls(
