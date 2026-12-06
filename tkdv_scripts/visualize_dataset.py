@@ -8,13 +8,22 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
+def spec2phys(u_hat):
+    """Convert spectral coefficients to physical space (matches TKdVSolver.spec2phys)."""
+    J = u_hat.shape[-1]
+    return torch.fft.ifft(u_hat * J, dim=-1).real
+
+
 def load_trajectory(folder, ic_idx, max_steps=41):
     frames = []
     for t in range(max_steps):
         p = os.path.join(folder, f"{ic_idx}_{t}.pt")
         if not os.path.exists(p):
             break
-        frames.append(torch.load(p, map_location="cpu").numpy())
+        u_hat = torch.load(p, map_location="cpu")
+        if u_hat.is_complex():
+            u_hat = spec2phys(u_hat)
+        frames.append(u_hat.numpy())
     return np.stack(frames, axis=0)  # (T, J)
 
 
