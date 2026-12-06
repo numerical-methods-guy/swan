@@ -2,8 +2,8 @@
 REPO="/home/avg000/swan"
 PY="/home/avg000/miniconda3/envs/swan/bin/python"
 
-CKPT="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_datasets/upstream/train_weights/20261116_run4/tkdv_train_upstream_multi_2_20261116_165032/version_0/checkpoints/pretrain-epoch=115-val_loss=0.5569.ckpt"
-STATS="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_datasets/upstream/train_weights/20261116_run2/stats.pt"
+CKPT="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_datasets/upstream/train_weights/20261204_run1/tkdv_train_upstream_5_20261204_095609/version_0/checkpoints/pretrain-epoch=997-val_loss=0.1243.ckpt"
+STATS="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_datasets/upstream/train_weights/20261204_run1/stats.pt"
 IC_FOLDER="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_datasets/samples/seed_7/tkdv_gibbs_dt1.0_dtsolver0.01_20261115"
 OUT="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_forecast_results"
 
@@ -27,11 +27,11 @@ sbatch --job-name="tkdv_forecast" \
     --autoreg_steps 12 \
     --output_dir '$OUT' \
     --device cuda \
-    --model.paradis.hidden_dim 24 \
+    --model.paradis.hidden_dim 48 \
     --model.paradis.num_layers 4 \
     --model.paradis.num_encoder_layers 4 \
     --model.paradis.num_vels 8 \
-    --model.paradis.diffusion_size 6 \
-    --model.paradis.reaction_size 2 \
+    --model.paradis.diffusion_size 12 \
+    --model.paradis.reaction_size 6 \
     --model.paradis.bias_channels 3"
 echo "Submitted tkdv forecast"
