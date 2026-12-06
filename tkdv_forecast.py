@@ -555,6 +555,8 @@ def main():
     # override dataset stats with training stats so forecast uses identical normalization
     dataset.inp_mean = inp_mean
     dataset.inp_var  = inp_var
+    dataset.base_dataset.inp_mean = inp_mean
+    dataset.base_dataset.inp_var  = inp_var
 
     # attach solver for reference trajectory and physics diagnostics
     dataset.solver = TKdVSolver(J=J, dt=dt, D=D, E0=E0, L0=L0).to(device)
