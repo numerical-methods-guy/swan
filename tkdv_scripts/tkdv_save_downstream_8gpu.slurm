@@ -9,29 +9,28 @@
 #SBATCH --gres=gpu:1
 #SBATCH --mem=109G
 #SBATCH --time=06:00:00
-#SBATCH --array=0-7
-#SBATCH --output=/fs/hestia_Heccc/rpnatm/avg000/work/logs/%j_%a.log
+#SBATCH --output=/fs/hestia_Heccc/rpnatm/avg000/work/logs/%j.log
 #SBATCH --comment="image=registry.maze.science.gc.ca/ssc-hpcs/generic-job:ubuntu22.04"
 
 set -euo pipefail
 
 REPO="/home/avg000/swan"
 PY="/home/avg000/miniconda3/envs/swan/bin/python"
-SAVE_DIR="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_datasets/downstream/seed_${SLURM_ARRAY_TASK_ID}"
+SAVE_DIR="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_datasets/samples_downstream/seed_0"
 LOGDIR="/fs/hestia_Heccc/rpnatm/avg000/work/logs"
 
 mkdir -p "$SAVE_DIR" "$LOGDIR"
 
 DATE="$(date +%Y%m%d)"
 TS="$(date +%Y%m%d_%H%M%S)"
-LOGFILE="$LOGDIR/tkdv_save_downstream_seed${SLURM_ARRAY_TASK_ID}_${TS}.log"
+LOGFILE="$LOGDIR/tkdv_save_downstream_${TS}.log"
 
-cp "$0" "$LOGDIR/tkdv_save_downstream_seed${SLURM_ARRAY_TASK_ID}_${TS}.slurm"
+cp "$0" "$LOGDIR/tkdv_save_downstream_${TS}.slurm"
 mkdir -p "$REPO/old_scripts/${DATE}"
-cp "$0" "$REPO/old_scripts/${DATE}/tkdv_save_downstream_seed${SLURM_ARRAY_TASK_ID}_${TS}.slurm"
+cp "$0" "$REPO/old_scripts/${DATE}/tkdv_save_downstream_${TS}.slurm"
 
 echo "Host: $(hostname)"                        | tee -a "$LOGFILE"
-echo "Job ID: $SLURM_JOB_ID  Array: $SLURM_ARRAY_TASK_ID" | tee -a "$LOGFILE"
+echo "Job ID: $SLURM_JOB_ID" | tee -a "$LOGFILE"
 echo "Time: $(date)"                            | tee -a "$LOGFILE"
 nvidia-smi 2>&1                                 | tee -a "$LOGFILE" || true
 
@@ -46,10 +45,10 @@ export PYTHONPATH="$REPO"
 cd "$REPO"
 
 echo "" | tee -a "$LOGFILE"
-echo "=== Downstream (D=0.24, theta=-0.5): seed=${SLURM_ARRAY_TASK_ID}, 256 samples ===" | tee -a "$LOGFILE"
+echo "=== Downstream (D=0.24, theta=-0.5): seed=0, 256 samples ===" | tee -a "$LOGFILE"
 $PY -m kdv.tkdv_dataset_saver $COMMON \
   --n_samples 256 \
-  --seed "${SLURM_ARRAY_TASK_ID}" \
+  --seed 0 \
   --save_dir "$SAVE_DIR" \
   2>&1 | tee -a "$LOGFILE"
 
