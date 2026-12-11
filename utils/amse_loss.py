@@ -224,3 +224,57 @@ class AMSELoss(torch.nn.Module):
             loss = prediction.mean() * 0.0
 
         return loss
+
+
+class TKdVAMSELoss(torch.nn.Module):
+    """1D Fourier AMSE loss for tKdV physical-space fields.
+
+    Receives (batch, J) real physical fields, converts to spectral via the
+    same phys2spec convention as TKdVSolver (1/J normalization, k=0 and
+    Nyquist zeroed), then applies the AMSE formula of Subich et al. 2025.
+    """
+
+    def __init__(self, J: int, D: float = 1.0):
+        super().__init__()
+        self.J = J
+        # wavenumbers to include: skip k=0 (mean) and k=J//2 (Nyquist)
+        self.register_buffer(
+            "active_k",
+            torch.cat([torch.arange(1, J // 2), torch.arange(J // 2 + 1, J)]),
+        )
+
+    def _phys2spec(self, u: torch.Tensor) -> torch.Tensor:
+        u_hat = torch.fft.fft(u.double(), dim=-1) / self.J
+        u_hat = u_hat.clone()
+        u_hat[..., 0] = 0.0
+        u_hat[..., self.J // 2] = 0.0
+        return u_hat
+
+    def forward(self, prediction: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        pred_hat = self._phys2spec(prediction.float())
+        targ_hat = self._phys2spec(target.float())
+
+        # select active modes: (batch, n_active)
+        p = pred_hat[..., self.active_k]
+        t = targ_hat[..., self.active_k]
+
+        eps = 1e-7
+
+        pred_psd = p.real ** 2 + p.imag ** 2 + eps   # (batch, n_active)
+        targ_psd = t.real ** 2 + t.imag ** 2 + eps
+
+        cross_re = p.real * t.real + p.imag * t.imag
+        cross_im = p.real * t.imag - p.imag * t.real
+        cross_mag = (cross_re ** 2 + cross_im ** 2 + eps).sqrt()
+        coherence = (cross_mag / (pred_psd * targ_psd + eps).sqrt()).clamp(0.0, 1.0)
+
+        amplitude_term = (pred_psd.sqrt() - targ_psd.sqrt()) ** 2
+        decorrelation_term = 2.0 * torch.max(pred_psd, targ_psd) * (1.0 - coherence)
+
+        loss = (amplitude_term + decorrelation_term).mean()
+
+        if torch.isnan(loss):
+            logging.warning("NaN detected in TKdVAMSELoss.")
+            loss = prediction.mean() * 0.0
+
+        return loss.float()

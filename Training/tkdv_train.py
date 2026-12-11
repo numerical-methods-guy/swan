@@ -22,6 +22,8 @@ try:
 except ImportError:
     _HAS_REVERSED_HUBER = False
 
+from utils.amse_loss import TKdVAMSELoss
+
 
 def load_config(config_path):
     """Load configuration from YAML file."""
@@ -66,6 +68,9 @@ def build_tkdv_loss(config):
     if loss_function == "reversed_huber" and _HAS_REVERSED_HUBER:
         delta = loss_cfg.get("delta_loss", 1.0)
         return ReversedHuberLoss(delta=delta)
+    if loss_function == "amse_1d":
+        J = config["data"]["J"]
+        return TKdVAMSELoss(J=J)
     return nn.MSELoss()
 
 
