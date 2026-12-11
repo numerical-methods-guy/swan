@@ -4,7 +4,7 @@ PY="/home/avg000/miniconda3/envs/swan/bin/python"
 
 CKPT="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_datasets/upstream/train_weights/20261211_run1/tkdv_train_upstream_5_multi_20261211_025130/version_0/checkpoints/pretrain-epoch=999-val_loss=0.2346.ckpt"
 STATS="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_datasets/upstream/train_weights/20261211_run1/stats.pt"
-IC_FOLDER="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_datasets/samples_unstable_initial_condition/seed_0"
+IC_FOLDER="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_datasets/samples_unstable_initial_condition/seed_0/tkdv_gibbs_dt1.0_dtsolver0.01_20261211"
 OUT="/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_forecast_results"
 
 mkdir -p "$OUT"
