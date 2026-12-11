@@ -30,7 +30,7 @@ mkdir -p "$REPO/old_scripts/${DATE}"
 cp "$0" "$REPO/old_scripts/${DATE}/tkdv_save_upstream_unstable_initial_condition_${TS}.slurm"
 
 echo "Host: $(hostname)"                        | tee -a "$LOGFILE"
-echo "Job ID: $SLURM_JOB_ID  Array: $SLURM_ARRAY_TASK_ID" | tee -a "$LOGFILE"
+echo "Job ID: $SLURM_JOB_ID" | tee -a "$LOGFILE"
 echo "Time: $(date)"                            | tee -a "$LOGFILE"
 nvidia-smi 2>&1                                 | tee -a "$LOGFILE" || true
 
