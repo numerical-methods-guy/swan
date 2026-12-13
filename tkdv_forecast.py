@@ -212,19 +212,10 @@ def _run_single_ic_inference(
         torch.cuda.synchronize()
     ml_time = time.perf_counter() - ml_start
 
-    # --- Timing pass: reference numerical solver ---
-    u_hat_ref = solver.phys2spec(inp_phys)
-
-    if device.type == "cuda":
-        torch.cuda.synchronize()
-    solver_start = time.perf_counter()
-
-    for _ in range(autoreg_steps):
-        u_hat_ref = solver.timestep(u_hat_ref, nsteps=nsteps)
-
-    if device.type == "cuda":
-        torch.cuda.synchronize()
-    solver_time = time.perf_counter() - solver_start
+    # Solver timing skipped: ground truth comes from precomputed .pt files via the
+    # dataset, not from re-integrating the solver, so running timestep here is both
+    # unnecessary and unstable for some parameter regimes (e.g. D=0.24).
+    solver_time = 0.0
 
     # --- Metrics and output pass ---
     prd = inp_fields.unsqueeze(0).unsqueeze(0)   # (1, 1, J) normalized
