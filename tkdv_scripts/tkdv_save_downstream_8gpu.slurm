@@ -34,7 +34,7 @@ echo "Job ID: $SLURM_JOB_ID" | tee -a "$LOGFILE"
 echo "Time: $(date)"                            | tee -a "$LOGFILE"
 nvidia-smi 2>&1                                 | tee -a "$LOGFILE" || true
 
-COMMON="--ictype gibbs --J 32 --dt 1.0 --dt_solver 0.01 --dt_solver_ref 0.01 \
+COMMON="--ictype gibbs --J 32 --dt 1.0 --dt_solver 0.01 --dt_solver_ref 0.001 \
   --D 0.24 --E0 100.0 --L0 6.0 --theta -0.5 \
   --gibbs_burnin 2500 --gibbs_thin 10 \
   --n_steps_per_trajectory 40 \
