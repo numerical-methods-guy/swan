@@ -13,7 +13,7 @@ sbatch --job-name="fc_single_ups_val" \
   --account=eccc_pegasus_mrd__gpu_a100 \
   --partition=gpu_a100 \
   --nodes=1 --ntasks=1 --cpus-per-task=4 --gres=gpu:1 \
-  --mem=32G --time=00:30:00 \
+  --mem=32G --time=00:06:00 \
   --output="/fs/hestia_Heccc/rpnatm/avg000/work/logs/fc_single_upstream_val_%j.log" \
   --comment="image=registry.maze.science.gc.ca/ssc-hpcs/generic-job:ubuntu22.04" \
   --wrap="cd $REPO && PYTHONPATH=$REPO $PY tkdv_forecast.py \
