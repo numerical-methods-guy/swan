@@ -4,9 +4,9 @@
 #SBATCH --account=eccc_pegasus_mrd__gpu_a100
 #SBATCH --partition=gpu_a100
 #SBATCH --nodes=1
-#SBATCH --ntasks-per-node=6
+#SBATCH --ntasks-per-node=4
 #SBATCH --cpus-per-task=2
-#SBATCH --gres=gpu:6
+#SBATCH --gres=gpu:4
 #SBATCH --mem=256G
 #SBATCH --time=13:30:00
 #SBATCH --output=/fs/hestia_Heccc/rpnatm/avg000/work/logs/%j.log
@@ -87,7 +87,7 @@ srun --cpus-per-task=2 $PY Training/tkdv_train.py \
   --input_step_idx 0 \
   --train_ic_dict '{"seed_0": [256, "'"$UPSTREAM_DIR"'/seed_0/'"$FOLD"'"], "seed_1": [256, "'"$UPSTREAM_DIR"'/seed_1/'"$FOLD"'"], "seed_2": [256, "'"$UPSTREAM_DIR"'/seed_2/'"$FOLD"'"], "seed_3": [256, "'"$UPSTREAM_DIR"'/seed_3/'"$FOLD"'"], "seed_4": [256, "'"$UPSTREAM_DIR"'/seed_4/'"$FOLD"'"], "seed_5": [256, "'"$UPSTREAM_DIR"'/seed_5/'"$FOLD"'"], "seed_6": [256, "'"$UPSTREAM_DIR"'/seed_6/'"$FOLD"'"]}' \
   --val_ic_dict   '{"seed_7": [256, "'"$UPSTREAM_DIR"'/seed_7/'"$FOLD"'"]}' \
-  --devices 6 \
+  --devices 4 \
   --data.num_workers 2 \
   --training.gradient_checkpointing true \
   2>&1 | tee -a "$LOGFILE"
