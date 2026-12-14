@@ -106,6 +106,99 @@ def _plot_energy_hamiltonian(pred_energy, truth_energy, pred_H, truth_H, t_arr, 
     plt.close()
 
 
+def _plot_coherence(all_pred_trajs, all_truth_trajs, t_arr, out_path, max_modes=15):
+    """Coherence per Fourier mode vs time, averaged over all ICs.
+
+    all_pred_trajs, all_truth_trajs: lists of (T, J) numpy arrays.
+    """
+    n_ics = len(all_pred_trajs)
+    T = len(t_arr)
+    J = all_pred_trajs[0].shape[1]
+    K = J // 2 + 1
+
+    # accumulate coherence: (n_ics, T, K)
+    coh_all = np.zeros((n_ics, T, K))
+    for i, (p, t_) in enumerate(zip(all_pred_trajs, all_truth_trajs)):
+        p_hat = np.fft.rfft(p, axis=1)   # (T, K)
+        t_hat = np.fft.rfft(t_, axis=1)
+        cross = p_hat.real * t_hat.real + p_hat.imag * t_hat.imag
+        eps = 1e-10
+        denom = np.sqrt((np.abs(p_hat)**2 + eps) * (np.abs(t_hat)**2 + eps))
+        coh_all[i] = np.abs(cross) / denom
+
+    coh_mean = coh_all.mean(axis=0)   # (T, K)
+
+    n_modes = min(max_modes, K)
+    ncols = 5
+    nrows = (n_modes + ncols - 1) // ncols
+    fig, axes = plt.subplots(nrows, ncols, figsize=(ncols * 4, nrows * 2.5), squeeze=False)
+
+    for k in range(n_modes):
+        r, c = divmod(k, ncols)
+        ax = axes[r][c]
+        ax.plot(t_arr, coh_mean[:, k], "g-", lw=1.5)
+        ax.set_ylim(0, 1.05)
+        ax.set_title(f"k={k}")
+        ax.set_xlabel("t")
+        ax.set_ylabel("coherence")
+        ax.grid(True, alpha=0.3)
+        ax.axhline(0.5, color="k", lw=0.8, ls="--", alpha=0.4)
+
+    for k in range(n_modes, nrows * ncols):
+        r, c = divmod(k, ncols)
+        axes[r][c].axis("off")
+
+    plt.suptitle(f"Fourier coherence vs time (mean over {n_ics} ICs)", fontsize=12)
+    plt.tight_layout()
+    plt.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close()
+
+
+def _plot_skew_kurt(all_pred_trajs, all_truth_trajs, t_arr, out_path):
+    """Skewness and kurtosis of the physical field vs time, averaged over ICs × grid points.
+
+    all_pred_trajs, all_truth_trajs: lists of (T, J) numpy arrays.
+    """
+    from scipy.stats import skew, kurtosis
+
+    T = len(t_arr)
+    pred_skew  = np.zeros(T)
+    truth_skew = np.zeros(T)
+    pred_kurt  = np.zeros(T)
+    truth_kurt = np.zeros(T)
+
+    for t in range(T):
+        pred_vals  = np.concatenate([p[t] for p in all_pred_trajs])
+        truth_vals = np.concatenate([tr[t] for tr in all_truth_trajs])
+        pred_skew[t]  = skew(pred_vals)
+        truth_skew[t] = skew(truth_vals)
+        pred_kurt[t]  = kurtosis(pred_vals)
+        truth_kurt[t] = kurtosis(truth_vals)
+
+    n_ics = len(all_pred_trajs)
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+
+    axes[0].plot(t_arr, truth_skew, "r--", lw=1.5, label="Truth")
+    axes[0].plot(t_arr, pred_skew,  "b-",  lw=1.5, label="Prediction")
+    axes[0].set_xlabel("time")
+    axes[0].set_ylabel("Skewness")
+    axes[0].set_title(f"Skewness vs time (mean over {n_ics} ICs × J points)", fontsize=11, fontweight="bold")
+    axes[0].legend()
+    axes[0].grid(True, alpha=0.3)
+
+    axes[1].plot(t_arr, truth_kurt, "r--", lw=1.5, label="Truth")
+    axes[1].plot(t_arr, pred_kurt,  "b-",  lw=1.5, label="Prediction")
+    axes[1].set_xlabel("time")
+    axes[1].set_ylabel("Excess Kurtosis")
+    axes[1].set_title(f"Kurtosis vs time (mean over {n_ics} ICs × J points)", fontsize=11, fontweight="bold")
+    axes[1].legend()
+    axes[1].grid(True, alpha=0.3)
+
+    plt.tight_layout()
+    plt.savefig(out_path, dpi=150, bbox_inches="tight")
+    plt.close()
+
+
 def _plot_fourier(pred_traj, truth_traj, t_arr, out_path, max_modes=16):
     """|û_k(t)| for each wavenumber k: prediction (blue) vs truth (red dashed).
 
@@ -273,7 +366,9 @@ def _run_single_ic_inference(
             os.path.join(output_dir, f"{prefix}_fourier.png"),
         )
 
-    return step_metrics, ml_time, solver_time
+    pred_traj_out  = np.stack(pred_frames,  axis=0)   # (T, J)
+    truth_traj_out = np.stack(truth_frames, axis=0)   # (T, J)
+    return step_metrics, ml_time, solver_time, pred_traj_out, truth_traj_out
 
 
 def _aggregate_multi_ic_metrics(all_step_metrics, all_ml_times, all_solver_times):
@@ -357,6 +452,8 @@ def autoregressive_inference(
     all_step_metrics = []
     all_ml_times = []
     all_solver_times = []
+    all_pred_trajs = []
+    all_truth_trajs = []
 
     print(
         f"Starting Autoregressive Inference ({autoreg_steps} steps, {num_ics} IC(s))..."
@@ -365,7 +462,7 @@ def autoregressive_inference(
     with torch.no_grad():
         for i, ic_idx in enumerate(range(ic_start_index, ic_start_index + num_ics)):
             print(f"\n--- IC {i + 1}/{num_ics} (dataset index {ic_idx}) ---")
-            step_metrics, ml_time, solver_time = _run_single_ic_inference(
+            step_metrics, ml_time, solver_time, pred_traj, truth_traj = _run_single_ic_inference(
                 model=model,
                 dataset=dataset,
                 loss_fn=loss_fn,
@@ -381,11 +478,27 @@ def autoregressive_inference(
             all_step_metrics.append(step_metrics)
             all_ml_times.append(ml_time)
             all_solver_times.append(solver_time)
+            all_pred_trajs.append(pred_traj)
+            all_truth_trajs.append(truth_traj)
 
             speedup = solver_time / ml_time if ml_time > 0 else float("nan")
             print(f"  ML rollout:     {ml_time:.3f}s")
             print(f"  Solver rollout: {solver_time:.3f}s")
             print(f"  Speedup:        {speedup:.1f}x")
+
+    # aggregate plots over all ICs
+    if save_plots and len(all_pred_trajs) > 0:
+        dt = dataset.dt
+        T = all_pred_trajs[0].shape[0]
+        t_arr = np.arange(T) * dt
+        _plot_coherence(
+            all_pred_trajs, all_truth_trajs, t_arr,
+            os.path.join(output_dir, "aggregate_coherence.png"),
+        )
+        _plot_skew_kurt(
+            all_pred_trajs, all_truth_trajs, t_arr,
+            os.path.join(output_dir, "aggregate_skew_kurt.png"),
+        )
 
     return _aggregate_multi_ic_metrics(all_step_metrics, all_ml_times, all_solver_times)
 
