@@ -74,7 +74,7 @@ srun --cpus-per-task=2 $PY Training/tkdv_train.py \
   --training.finetune_epochs 0 \
   --training.learning_rate 0.000002 \
   --start_ckpt "/fs/hestia_Heccc/rpnatm/avg000/work/tkdv_datasets/upstream/train_weights/20261211_run1/tkdv_train_upstream_5_multi_20261211_025130/version_0/checkpoints/pretrain-epoch=999-val_loss=0.2346.ckpt" \
-  --data.batch_size 4 \
+  --data.batch_size 8 \
   --model.paradis.hidden_dim 48 \
   --model.paradis.num_layers 4 \
   --model.paradis.num_encoder_layers 4 \
