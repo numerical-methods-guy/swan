@@ -100,6 +100,12 @@ OPTIMIZER_STYLES: Dict[str, Dict[str, object]] = {
 }
 
 
+# The k^-3 and k^-5/3 slopes describe kinetic-energy spectra, but the spectra
+# figures show the power of the standardized geopotential, vorticity and
+# divergence fields, so the slopes are not comparable.  Set to True to restore.
+SHOW_SPECTRUM_REFERENCE_SLOPES = False
+
+
 def _style_key(label: str) -> str:
     """Normalize optimizer display labels to stable style keys."""
     return "".join(ch for ch in label.lower() if ch.isalnum())
@@ -537,7 +543,7 @@ def plot_forecast_error_curve(
 
     ax.set_xlabel("Autoregressive Rollout Step")
     if error_metric == "l2":
-        ax.set_ylabel(r"Forecast $\ell_2$-error")
+        ax.set_ylabel("Forecast RMSE (standardized fields)")
     else:
         ax.set_ylabel(axis_label_text(display_column))
     output_name = f"forecast_error_curve_{error_metric}.png"
@@ -1170,7 +1176,7 @@ def plot_combined_spectra(
         # Add the two reference slopes used by the original forecast.py.  They
         # are scaled to the current subplot so they remain visible under the
         # normalized FFT fallback used by this comparison script.
-        if len(k) > 2:
+        if SHOW_SPECTRUM_REFERENCE_SLOPES and len(k) > 2:
             k_ref = np.array([float(k[0]), float(k[-1])])
             ref_k_all = np.asarray(k, dtype=float)
             ref_3_all = _scaled_power_law(ref_k_all, truth_values, -3.0)
