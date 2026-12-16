@@ -52,6 +52,7 @@ functions deterministically.
 
 from __future__ import annotations
 
+import copy
 import csv
 import importlib
 import math
@@ -194,6 +195,13 @@ def checkpoints_from_runs(run_dirs: Sequence[str | Path], checkpoint_choice: str
 # Real rollout execution using original forecast.py
 # ---------------------------------------------------------------------------
 
+class _PersistenceModel(torch.nn.Module if torch is not None else object):
+    """Persistence baseline: the forecast for every step is the initial state."""
+
+    def forward(self, fields, winds):
+        return fields.clone()
+
+
 def run_real_rollouts(
     checkpoints: Sequence[str | Path],
     labels: Sequence[str],
@@ -208,6 +216,7 @@ def run_real_rollouts(
     device: Optional[str] = None,
     nlat: Optional[int] = None,
     nlon: Optional[int] = None,
+    include_persistence: bool = False,
 ) -> List[RolloutRun]:
     """Run real SWAN rollouts using original ``forecast.py`` helpers.
 
@@ -221,6 +230,20 @@ def run_real_rollouts(
     ``ic_type=random`` and all other forecast flags match, each optimizer is
     evaluated on the same sequence of random initial conditions.  This forecast
     seed is separate from the training seed used by ``train_*.py``.
+
+    Initial conditions
+    ------------------
+    ``num_ics`` random initial conditions are rolled out for every optimizer
+    (forced to 1 for ``ic_type=galewsky``).  Tensors are saved for every IC so
+    the skill-horizon and error-curve figures summarize all of them; image
+    plots are still written for the first IC only.
+
+    Persistence baseline
+    --------------------
+    With ``include_persistence=True`` an extra run labelled ``Persistence`` is
+    added.  Its "forecast" is the initial state repeated at every step, scored
+    against the same truth trajectories and with the same metrics as the
+    trained models.
     """
     if len(checkpoints) != len(labels):
         raise ValueError("Expected the same number of checkpoints and labels.")
@@ -250,8 +273,14 @@ def run_real_rollouts(
     rollout_dir = Path(rollout_dir)
     rollout_dir.mkdir(parents=True, exist_ok=True)
 
+    # Each entry is (checkpoint path, label); a None checkpoint marks the
+    # persistence baseline, which needs no trained weights.
+    entries: List[Tuple[Optional[str | Path], str]] = list(zip(checkpoints, labels))
+    if include_persistence:
+        entries.append((None, "Persistence"))
+
     results: List[RolloutRun] = []
-    for checkpoint_path, label in zip(checkpoints, labels):
+    for checkpoint_path, label in entries:
         # Reset the forecast-time RNG before each optimizer.  forecast.py draws
         # random ICs inside _run_single_ic_inference; reseeding here makes every
         # optimizer consume the same IC sequence while keeping this evaluation
@@ -263,22 +292,28 @@ def run_real_rollouts(
 
         print("=" * 70)
         print(f"Running rollout for {label}")
-        print(f"Checkpoint: {checkpoint_path}")
+        print(f"Checkpoint: {checkpoint_path if checkpoint_path is not None else '(none: persistence baseline)'}")
         print(f"Output:     {output_dir}")
         print("=" * 70)
 
-        checkpoint = torch.load(str(checkpoint_path), map_location=device_obj)
-        run_config = checkpoint.get("hyper_parameters", {}).get("config")
-        if not isinstance(run_config, dict):
-            run_config = fallback_config
-            print("Checkpoint does not contain a saved config; using --config instead.")
+        if checkpoint_path is None:
+            # Persistence baseline: no weights to load.  The module is only
+            # built to supply the same loss and metric functions as the
+            # trained models.
+            run_config = copy.deepcopy(fallback_config)
         else:
-            dims = run_config.get("data", {})
-            print(
-                "Using checkpoint config: "
-                f"nlat={dims.get('nlat')}, nlon={dims.get('nlon')}, "
-                f"dt={dims.get('dt')}, dt_solver={dims.get('dt_solver')}"
-            )
+            checkpoint = torch.load(str(checkpoint_path), map_location=device_obj)
+            run_config = checkpoint.get("hyper_parameters", {}).get("config")
+            if not isinstance(run_config, dict):
+                run_config = fallback_config
+                print("Checkpoint does not contain a saved config; using --config instead.")
+            else:
+                dims = run_config.get("data", {})
+                print(
+                    "Using checkpoint config: "
+                    f"nlat={dims.get('nlat')}, nlon={dims.get('nlon')}, "
+                    f"dt={dims.get('dt')}, dt_solver={dims.get('dt_solver')}"
+                )
 
         # Resolution overrides are evaluation-time settings.  They update the
         # data grid used by the forecast dataset and spherical transforms while
@@ -294,20 +329,22 @@ def run_real_rollouts(
             )
 
         model_module = forecast.SWELightningModule(run_config)
-        state_dict = checkpoint["state_dict"]
-        # Match original forecast.py behavior: remove old W11 buffers if present.
-        for key in ["metric_w11.k_phi_mesh", "metric_w11.k_theta_mesh"]:
-            if key in state_dict:
-                del state_dict[key]
-        try:
-            model_module.load_state_dict(state_dict, strict=False)
-        except RuntimeError as exc:
-            raise RuntimeError(
-                f"Could not load checkpoint {checkpoint_path}. The checkpoint architecture "
-                "does not match its saved config or the fallback --config. Re-train with the "
-                "current config, or pass/use the config that was used to train this checkpoint."
-            ) from exc
+        if checkpoint_path is not None:
+            state_dict = checkpoint["state_dict"]
+            # Match original forecast.py behavior: remove old W11 buffers if present.
+            for key in ["metric_w11.k_phi_mesh", "metric_w11.k_theta_mesh"]:
+                if key in state_dict:
+                    del state_dict[key]
+            try:
+                model_module.load_state_dict(state_dict, strict=False)
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    f"Could not load checkpoint {checkpoint_path}. The checkpoint architecture "
+                    "does not match its saved config or the fallback --config. Re-train with the "
+                    "current config, or pass/use the config that was used to train this checkpoint."
+                ) from exc
         model_module.eval()
+        rollout_model = _PersistenceModel() if checkpoint_path is None else model_module
 
         dt = run_config["data"]["dt"]
         nsteps = dt // run_config["data"]["dt_solver"]
@@ -325,9 +362,10 @@ def run_real_rollouts(
             "W11_error": model_module.metric_w11,
         }
 
-        # Forecast comparison figures should match the saved rollout tensors:
-        # the first rollout IC only, with no averaging across additional ICs.
-        actual_num_ics = 1
+        # Every optimizer (and the persistence baseline) is rolled out from the
+        # same num_ics random initial conditions, because the RNG was reseeded
+        # above.  Galewsky is a single deterministic IC.
+        actual_num_ics = 1 if ic_type == "galewsky" else max(1, int(num_ics))
 
         all_step_metrics: List[Dict[str, List[float]]] = []
         all_ml_times: List[float] = []
@@ -340,7 +378,7 @@ def run_real_rollouts(
         with torch.no_grad():
             for ic_index in range(actual_num_ics):
                 step_metrics, ml_time, solver_time = forecast._run_single_ic_inference(
-                    model=model_module,
+                    model=rollout_model,
                     dataset=dataset,
                     loss_fn=model_module.loss_fn,
                     metrics_dict=metrics_dict,
@@ -348,7 +386,8 @@ def run_real_rollouts(
                     autoreg_steps=autoreg_steps,
                     device=device_obj,
                     ic_type=ic_type,
-                    output_dir=str(output_dir) if ic_index == 0 else None,
+                    # Save tensors for every IC; image plots only for the first.
+                    output_dir=str(output_dir),
                     ic_index=ic_index,
                     plot_channel=CHANNEL_TO_INDEX[channel],
                     save_plots=(ic_index == 0),

@@ -67,6 +67,7 @@ from typing import List, Optional, Sequence
 
 from visualize import history as hist
 from visualize import rollout as roll
+from visualize import seeds as seedplots
 from visualize.plots import (
     ensure_outdir,
     plot_history_learning_curve,
@@ -119,6 +120,17 @@ def run_plot_history(args: argparse.Namespace) -> None:
                 )
 
 
+def run_plot_seeds(args: argparse.Namespace) -> None:
+    """Entry point for the ``plot_seeds`` command (mean +- spread across seeds)."""
+    seedplots.run_seed_plots(
+        groups=[(label, pattern) for label, pattern in args.group],
+        outdir=ensure_outdir(args.outdir),
+        error_metric=args.error_metric,
+        yscale=args.history_scale,
+        spread=args.spread,
+    )
+
+
 def _resources_from_arg(efficiency_metric: str) -> List[str]:
     """Expand ``both`` into ``step`` and ``time``."""
     if efficiency_metric == "both":
@@ -140,9 +152,10 @@ def run_forecast(args: argparse.Namespace) -> None:
         # Reuse mode intentionally skips checkpoint loading and model execution.
         # It is for making additional grouped figures from rollout folders that
         # were already generated with the same forecast settings.
+        reuse_labels = list(args.labels) + (["Persistence"] if args.persistence else [])
         rollout_runs = roll.load_rollout_runs(
-            [rollout_dir / roll.sanitize_label(label) for label in args.labels],
-            args.labels,
+            [rollout_dir / roll.sanitize_label(label) for label in reuse_labels],
+            reuse_labels,
         )
     elif args.synthetic_demo:
         labels = args.labels or ["Adam", "MUD", "Muon"]
@@ -176,6 +189,7 @@ def run_forecast(args: argparse.Namespace) -> None:
             device=args.device,
             nlat=args.nlat,
             nlon=args.nlon,
+            include_persistence=args.persistence,
         )
 
     if not args.reuse_rollouts:
@@ -214,13 +228,17 @@ def run_forecast(args: argparse.Namespace) -> None:
             eta_factor=args.spectral_eta_factor,
             sht=sht,
         )
-    plot_combined_spectra(snapshots, args.output_freq, outdir, spectra_method=spectra_method, sht=sht)
+    plot_combined_spectra(
+        snapshots, args.output_freq, outdir, spectra_method=spectra_method, sht=sht,
+        rollout_runs=rollout_runs,  # average spectra over all saved initial conditions
+    )
     plot_combined_spectra_percent_difference(
         snapshots,
         args.output_freq,
         outdir,
         spectra_method=spectra_method,
         sht=sht,
+        rollout_runs=rollout_runs,
     )
 
 
@@ -356,6 +374,28 @@ def build_parser() -> argparse.ArgumentParser:
     ph.add_argument("--outdir", default="./figures", help="Directory for history figures. Default: ./figures")
     ph.set_defaults(func=run_plot_history)
 
+    # plot_seeds -------------------------------------------------------------
+    ps = subparsers.add_parser(
+        "plot_seeds",
+        help="Plot training/validation histories averaged over several training seeds (mean +- spread).",
+    )
+    ps.add_argument(
+        "--group",
+        nargs=2,
+        action="append",
+        required=True,
+        metavar=("LABEL", "RUN_DIRS"),
+        help=(
+            "One optimizer: a legend label and its seed run directories, given as a glob and/or "
+            "comma-separated list, e.g. --group Muon './logs/muon_new_main_seed*/version_0'. Repeat per optimizer."
+        ),
+    )
+    ps.add_argument("--error_metric", choices=hist.ERROR_METRICS, default="l2", help="Validation metric. Default: l2")
+    ps.add_argument("--history_scale", choices=("linear", "log"), default="log", help="Y-axis scale for validation curves. Default: log")
+    ps.add_argument("--spread", choices=seedplots.SPREAD_CHOICES, default="std", help="Shaded band: std (mean +- 1 std) or minmax. Default: std")
+    ps.add_argument("--outdir", default="./figures_seeds", help="Directory for seed-aggregated figures. Default: ./figures_seeds")
+    ps.set_defaults(func=run_plot_seeds)
+
     # forecast ---------------------------------------------------------------
     fc = subparsers.add_parser(
         "forecast",
@@ -368,6 +408,7 @@ def build_parser() -> argparse.ArgumentParser:
     fc.add_argument("--autoreg_steps", type=int, default=100, help="Number of autoregressive rollout steps. Default: 100")
     fc.add_argument("--output_freq", type=int, default=10, help="Save rollout tensors/plots every N steps. Default: 10")
     fc.add_argument("--num_ics", type=int, default=1, help="Number of forecast initial conditions. Default: 1")
+    fc.add_argument("--persistence", action="store_true", help="Also roll out a persistence baseline (initial state repeated at every step).")
     fc.add_argument("--ic_type", choices=("random", "galewsky"), default="random", help="Forecast initial condition type. Default: random")
     fc.add_argument("--seed", type=int, default=42, help="Forecast-time random seed. Default: 42")
     fc.add_argument("--channel", choices=tuple(roll.CHANNEL_TO_INDEX.keys()), default="vorticity", help="Field channel for spatial plots. Default: vorticity")

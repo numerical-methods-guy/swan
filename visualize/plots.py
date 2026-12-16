@@ -95,6 +95,8 @@ OPTIMIZER_STYLES: Dict[str, Dict[str, object]] = {
     "muon": {"color": "#E15759", "linestyle": "-", "marker": "D", "linewidth": 2.25, "alpha": 0.96},
     "sgd": {"color": "#9C755F", "linestyle": ":", "marker": "v", "linewidth": 1.75, "alpha": 0.78},
     "gaussnewton": {"color": "#B07AA1", "linestyle": "-.", "marker": "x", "linewidth": 1.75, "alpha": 0.78},
+    # Reference baseline, not an optimizer: neutral grey so it never takes an optimizer's colour.
+    "persistence": {"color": "#7F7F7F", "linestyle": "--", "marker": ".", "linewidth": 1.6, "alpha": 0.85},
 }
 
 
@@ -978,12 +980,85 @@ def _filename_number(value: float) -> str:
     return text.replace("-", "m").replace(".", "p")
 
 
+def _mean_spectra(spectra_list: Sequence[Dict[str, np.ndarray]]) -> Dict[str, np.ndarray]:
+    """Average a list of spectra dictionaries key by key (wavenumbers kept)."""
+    out: Dict[str, np.ndarray] = {"wavenumbers": np.asarray(spectra_list[0]["wavenumbers"])}
+    for key in ("rotational", "divergent", "potential", "total"):
+        out[key] = np.mean([np.asarray(spec[key], dtype=float) for spec in spectra_list], axis=0)
+    return out
+
+
+def _ic_averaged_comparison_spectra(
+    rollout_runs: Sequence[roll.RolloutRun],
+    step: int,
+    spectra_method: str,
+    sht=None,
+) -> Tuple[Dict[str, np.ndarray], List[Tuple[str, Dict[str, np.ndarray]]]]:
+    """Truth and per-optimizer spectra at ``step``, averaged over every saved IC.
+
+    Spectra are computed for each initial condition separately and then
+    averaged (averaging the fields first would cancel out structure).  Every
+    run must contain the same initial conditions with identical truth fields,
+    so that all optimizers are compared against the same targets.
+    """
+    reference_truth: Optional[Dict[int, np.ndarray]] = None
+    truth_spectra: Optional[Dict[str, np.ndarray]] = None
+    pred_spectra: List[Tuple[str, Dict[str, np.ndarray]]] = []
+
+    for run in rollout_runs:
+        rollout_dir = Path(run.rollout_dir)
+        pred_files = roll._preferred_ic_step_files(rollout_dir, "prediction", ".pt")
+        truth_files = roll._preferred_ic_step_files(rollout_dir, "truth", ".pt")
+        ics = sorted(
+            ic for ic in set(pred_files) & set(truth_files)
+            if step in pred_files[ic] and step in truth_files[ic]
+        )
+        if not ics:
+            raise FileNotFoundError(f"No saved prediction/truth tensors for step {step} in {rollout_dir}")
+
+        truth_fields = {ic: roll.load_field_pt(truth_files[ic][step]) for ic in ics}
+        if reference_truth is None:
+            reference_truth = truth_fields
+            truth_spectra = _mean_spectra([
+                roll.compute_energy_spectra(fields, spectra_method=spectra_method, sht=sht)
+                for fields in truth_fields.values()
+            ])
+        else:
+            if sorted(truth_fields) != sorted(reference_truth) or not all(
+                np.allclose(truth_fields[ic], reference_truth[ic], rtol=1e-5, atol=1e-6) for ic in ics
+            ):
+                raise ValueError(
+                    f"{run.label!r} was not rolled out from the same initial conditions as "
+                    f"{rollout_runs[0].label!r}; rerun the forecast with the same --seed and --num_ics."
+                )
+
+        pred_spectra.append((
+            run.label,
+            _mean_spectra([
+                roll.compute_energy_spectra(roll.load_field_pt(pred_files[ic][step]), spectra_method=spectra_method, sht=sht)
+                for ic in ics
+            ]),
+        ))
+
+    assert truth_spectra is not None
+    return truth_spectra, pred_spectra
+
+
 def _comparison_spectra(
     snapshots: Sequence[roll.FieldSnapshot],
     spectra_method: str,
     sht=None,
+    rollout_runs: Optional[Sequence[roll.RolloutRun]] = None,
 ) -> Tuple[Dict[str, np.ndarray], List[Tuple[str, Dict[str, np.ndarray]]]]:
-    """Compute one truth spectrum and one prediction spectrum per optimizer."""
+    """Compute one truth spectrum and one prediction spectrum per optimizer.
+
+    When ``rollout_runs`` is given, spectra are averaged over every saved
+    initial condition at the snapshot step; otherwise only the first IC is used.
+    """
+    if rollout_runs is not None:
+        if spectra_method == "spherical" and sht is None:
+            raise ValueError("spherical combined spectra require an SHT object.")
+        return _ic_averaged_comparison_spectra(rollout_runs, snapshots[0].step, spectra_method, sht)
     if spectra_method == "spherical":
         # Spherical combined spectra are only meaningful when every optimizer
         # was rolled out against the same truth trajectory.  Comparing against
@@ -1042,6 +1117,7 @@ def plot_combined_spectra(
     outdir: Path,
     spectra_method: str = "fft",
     sht=None,
+    rollout_runs: Optional[Sequence[roll.RolloutRun]] = None,
 ) -> None:
     """Plot one 2x2 spectral figure containing truth and all optimizers.
 
@@ -1050,7 +1126,7 @@ def plot_combined_spectra(
     energy, and total energy.  The comparison version differs in that every
     optimizer is plotted on the same axes together with the same ground truth.
     """
-    truth_spectra, pred_spectra = _comparison_spectra(snapshots, spectra_method, sht)
+    truth_spectra, pred_spectra = _comparison_spectra(snapshots, spectra_method, sht, rollout_runs=rollout_runs)
 
     titles = ["Rotational", "Divergent", "Potential", "Total"]
     keys = ["rotational", "divergent", "potential", "total"]
@@ -1160,9 +1236,10 @@ def plot_combined_spectra_percent_difference(
     outdir: Path,
     spectra_method: str = "fft",
     sht=None,
+    rollout_runs: Optional[Sequence[roll.RolloutRun]] = None,
 ) -> None:
     """Plot signed spectral percent difference from ground truth in a 2x2 grid."""
-    truth_spectra, pred_spectra = _comparison_spectra(snapshots, spectra_method, sht)
+    truth_spectra, pred_spectra = _comparison_spectra(snapshots, spectra_method, sht, rollout_runs=rollout_runs)
 
     titles = ["Rotational", "Divergent", "Potential", "Total"]
     keys = ["rotational", "divergent", "potential", "total"]

@@ -57,68 +57,29 @@ class SWELightningModule(pl.LightningModule):
 
 
 def compute_energy_spectra(fields, sht):
-    """Compute energy spectra for shallow water equation fields.
+    """Energy spectra per spherical-harmonic degree l for SWE fields.
 
     Args:
         fields: Tensor of shape (batch, 3, nlat, nlon) containing [h, vorticity, divergence].
         sht: RealSHT object for spherical harmonic transforms.
 
     Returns:
-        Dictionary containing power spectra for rotational, divergent, and potential energy,
-        plus the total and the wavenumber array.
+        Dictionary with rotational, divergent, potential and total spectra
+        (averaged over the batch) for every degree l = 0, ..., lmax - 1,
+        plus the wavenumber array.
     """
-    h = fields[:, 0:1]
-    vort = fields[:, 1:2]
-    div = fields[:, 2:3]
+    def degree_spectrum(field):
+        # Coefficients have shape (batch, 1, lmax, mmax), indexed [l, m] with m >= 0.
+        power = torch.abs(sht(field)) ** 2
+        power = power.squeeze(1)                       # (batch, lmax, mmax)
+        # Real fields: each m > 0 coefficient stands for both +m and -m.
+        m_weights = torch.full((power.shape[-1],), 2.0, device=power.device)
+        m_weights[0] = 1.0
+        return (power * m_weights).sum(dim=-1)         # (batch, lmax): sum over m for each l
 
-    h_spec = sht(h)
-    vort_spec = sht(vort)
-    div_spec = sht(div)
-
-    h_power = torch.abs(h_spec) ** 2
-    vort_power = torch.abs(vort_spec) ** 2
-    div_power = torch.abs(div_spec) ** 2
-
-    if h_power.dim() == 4:
-        h_power = h_power.squeeze(1)
-        vort_power = vort_power.squeeze(1)
-        div_power = div_power.squeeze(1)
-
-    batch_size = fields.shape[0]
-    nlat = h_power.shape[1]
-    nmodes = h_power.shape[2]
-    max_k = min(nlat // 2, nmodes)
-
-    rot_spectrum = torch.zeros(batch_size, max_k, device=fields.device)
-    div_spectrum = torch.zeros(batch_size, max_k, device=fields.device)
-    pot_spectrum = torch.zeros(batch_size, max_k, device=fields.device)
-    counts = torch.zeros(max_k, device=fields.device)
-
-    k_lat = torch.arange(nlat, device=fields.device, dtype=torch.float32)
-    k_lon = torch.arange(nmodes, device=fields.device, dtype=torch.float32)
-    k_lat_grid, k_lon_grid = torch.meshgrid(k_lat, k_lon, indexing="ij")
-    k_total = torch.sqrt(k_lat_grid**2 + k_lon_grid**2)
-    k_bins = torch.clamp(k_total.long(), 0, max_k - 1)
-
-    for k in range(max_k):
-        mask = k_bins == k
-        if mask.any():
-            counts[k] = mask.sum().float()
-            for b in range(batch_size):
-                rot_spectrum[b, k] = (vort_power[b] * mask).sum()
-                div_spectrum[b, k] = (div_power[b] * mask).sum()
-                pot_spectrum[b, k] = (h_power[b] * mask).sum()
-
-    counts = torch.maximum(counts, torch.ones_like(counts))
-    rot_spectrum = rot_spectrum / counts.unsqueeze(0)
-    div_spectrum = div_spectrum / counts.unsqueeze(0)
-    pot_spectrum = pot_spectrum / counts.unsqueeze(0)
-
-    for k in range(1, max_k):
-        rot_spectrum[:, k] *= 2.0
-        div_spectrum[:, k] *= 2.0
-        pot_spectrum[:, k] *= 2.0
-
+    pot_spectrum = degree_spectrum(fields[:, 0:1])
+    rot_spectrum = degree_spectrum(fields[:, 1:2])
+    div_spectrum = degree_spectrum(fields[:, 2:3])
     total_spectrum = rot_spectrum + div_spectrum + pot_spectrum
 
     return {
@@ -126,9 +87,8 @@ def compute_energy_spectra(fields, sht):
         "divergent": div_spectrum.mean(dim=0).cpu().numpy(),
         "potential": pot_spectrum.mean(dim=0).cpu().numpy(),
         "total": total_spectrum.mean(dim=0).cpu().numpy(),
-        "wavenumbers": np.arange(max_k),
+        "wavenumbers": np.arange(rot_spectrum.shape[-1]),
     }
-
 
 def plot_energy_spectra(
     pred_spectra, truth_spectra, step, output_path, model_name="Model"
