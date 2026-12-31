@@ -231,50 +231,28 @@ def create_datasets(config, device, train_ic_dict=None, val_ic_dict=None,
     dt = config["data"]["dt"]
     nsteps = dt // config["data"]["dt_solver"]
 
-    train_subdatasets, val_subdatasets = [], []
-    first_train_stats = None
-
+    train_subs, val_subs, first_stats = [], [], None
     for step_idx in input_step_indices:
         td, ts = build_tkdv_dataset(
-            ic_dict=train_ic_dict,
-            dt=dt,
-            nsteps=nsteps,
-            n_rollout_steps=n_rollout_steps,
-            input_step_idx=step_idx,
-            device=device,
-            normalize=True,
+            ic_dict=train_ic_dict, dt=dt, nsteps=nsteps,
+            n_rollout_steps=n_rollout_steps, input_step_idx=step_idx,
+            device=device, normalize=True,
         )
         vd, _ = build_tkdv_dataset(
-            ic_dict=val_ic_dict,
-            dt=dt,
-            nsteps=nsteps,
-            n_rollout_steps=n_rollout_steps,
-            input_step_idx=step_idx,
-            device=device,
-            normalize=True,
+            ic_dict=val_ic_dict, dt=dt, nsteps=nsteps,
+            n_rollout_steps=n_rollout_steps, input_step_idx=step_idx,
+            device=device, normalize=True,
         )
-        train_subdatasets.append(td)
-        val_subdatasets.append(vd)
-        if first_train_stats is None:
-            first_train_stats = ts
+        train_subs.append(td)
+        val_subs.append(vd)
+        if first_stats is None:
+            first_stats = ts
 
-    if len(input_step_indices) == 1:
-        return train_subdatasets[0], val_subdatasets[0], first_train_stats
-
-    from torch.utils.data import ConcatDataset as _ConcatDataset
-    ref_mean = train_subdatasets[0].inp_mean
-    ref_var  = train_subdatasets[0].inp_var
-    for d in train_subdatasets + val_subdatasets:
-        _set_stats(d, ref_mean, ref_var)
-
-    train_dataset = _ConcatDataset(train_subdatasets)
-    val_dataset   = _ConcatDataset(val_subdatasets)
-    train_dataset.inp_mean = ref_mean
-    train_dataset.inp_var  = ref_var
-    val_dataset.inp_mean   = ref_mean
-    val_dataset.inp_var    = ref_var
-
-    return train_dataset, val_dataset, first_train_stats
+    train_dataset = ConcatDataset(train_subs)
+    val_dataset   = ConcatDataset(val_subs)
+    train_dataset.inp_mean = train_subs[0].inp_mean
+    train_dataset.inp_var  = train_subs[0].inp_var
+    return train_dataset, val_dataset, first_stats
 
 
 def main():
