@@ -3,7 +3,7 @@ import json
 import argparse
 import yaml
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, ConcatDataset
 import torch.multiprocessing as mp
 
 import torch.nn as nn
