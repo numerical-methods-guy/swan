@@ -319,8 +319,13 @@ def main():
     train_ic_dict = parse_ic_dict(known_args.train_ic_dict) if known_args.train_ic_dict else None
     val_ic_dict = parse_ic_dict(known_args.val_ic_dict) if known_args.val_ic_dict else None
 
-    step_indices = known_args.input_step_indices if known_args.input_step_indices is not None \
-        else [known_args.input_step_idx]
+    if known_args.input_step_indices is not None:
+        if known_args.input_step_idx != 0:
+            print(f"[WARNING] --input_step_idx={known_args.input_step_idx} ignored; "
+                  f"--input_step_indices={known_args.input_step_indices} takes precedence.")
+        step_indices = known_args.input_step_indices
+    else:
+        step_indices = [known_args.input_step_idx]
 
     train_dataset, val_dataset, train_stats = create_datasets(
         config, device,
