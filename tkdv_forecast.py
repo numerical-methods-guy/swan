@@ -612,7 +612,8 @@ def main():
     stats = torch.load(args.stats_path, map_location=device)
     inp_mean = stats["inp_mean"].to(device)
     inp_var  = stats["inp_var"].to(device)
-    input_step_idx = args.input_step_idx if args.input_step_idx is not None else int(stats.get("input_step_idx", 0))
+    input_step_idx = args.input_step_idx if args.input_step_idx is not None else \
+        int((stats.get("input_step_indices") or [stats.get("input_step_idx", 0)])[0])
     print(f"  stats_path:     {args.stats_path}")
     print(f"  input_step_idx: {input_step_idx}\n")
 
