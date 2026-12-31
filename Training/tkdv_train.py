@@ -193,8 +193,20 @@ class TKdVLightningModule(pl.LightningModule):
         """Zero gradients by setting them to None rather than filling with zeros."""
         optimizer.zero_grad(set_to_none=True)
 
+def _set_stats(dataset, inp_mean, inp_var):
+    """Recursively propagate normalization stats to all leaves of a (possibly nested) ConcatDataset."""
+    dataset.inp_mean = inp_mean
+    dataset.inp_var  = inp_var
+    if hasattr(dataset, "datasets"):
+        for sub in dataset.datasets:
+            _set_stats(sub, inp_mean, inp_var)
+    if hasattr(dataset, "base_dataset"):
+        dataset.base_dataset.inp_mean = inp_mean
+        dataset.base_dataset.inp_var  = inp_var
+
+
 def create_datasets(config, device, train_ic_dict=None, val_ic_dict=None,
-                    n_rollout_steps=1, input_step_idx=0):
+                    n_rollout_steps=1, input_step_indices=None):
     """Create training and validation datasets.
 
     Args:
@@ -205,8 +217,12 @@ def create_datasets(config, device, train_ic_dict=None, val_ic_dict=None,
         val_ic_dict: dict mapping a label to a (n_examples, folder) tuple.
                      Required — raises ValueError if None.
         n_rollout_steps: number of target steps per sample
-        input_step_idx: which solver step to use as NN input
+        input_step_indices: list of trajectory step indices to use as NN inputs.
+                            Each entry produces its own dataset; all are concatenated.
+                            Defaults to [0] (original behaviour).
     """
+    if input_step_indices is None:
+        input_step_indices = [0]
     if train_ic_dict is None:
         raise ValueError("train_ic_dict is required for tKdV (precomputed folders only)")
     if val_ic_dict is None:
@@ -215,27 +231,50 @@ def create_datasets(config, device, train_ic_dict=None, val_ic_dict=None,
     dt = config["data"]["dt"]
     nsteps = dt // config["data"]["dt_solver"]
 
-    train_dataset, train_stats = build_tkdv_dataset(
-        ic_dict=train_ic_dict,
-        dt=dt,
-        nsteps=nsteps,
-        n_rollout_steps=n_rollout_steps,
-        input_step_idx=input_step_idx,
-        device=device,
-        normalize=True,
-    )
+    train_subdatasets, val_subdatasets = [], []
+    first_train_stats = None
 
-    val_dataset, _ = build_tkdv_dataset(
-        ic_dict=val_ic_dict,
-        dt=dt,
-        nsteps=nsteps,
-        n_rollout_steps=n_rollout_steps,
-        input_step_idx=input_step_idx,
-        device=device,
-        normalize=True,
-    )
+    for step_idx in input_step_indices:
+        td, ts = build_tkdv_dataset(
+            ic_dict=train_ic_dict,
+            dt=dt,
+            nsteps=nsteps,
+            n_rollout_steps=n_rollout_steps,
+            input_step_idx=step_idx,
+            device=device,
+            normalize=True,
+        )
+        vd, _ = build_tkdv_dataset(
+            ic_dict=val_ic_dict,
+            dt=dt,
+            nsteps=nsteps,
+            n_rollout_steps=n_rollout_steps,
+            input_step_idx=step_idx,
+            device=device,
+            normalize=True,
+        )
+        train_subdatasets.append(td)
+        val_subdatasets.append(vd)
+        if first_train_stats is None:
+            first_train_stats = ts
 
-    return train_dataset, val_dataset, train_stats
+    if len(input_step_indices) == 1:
+        return train_subdatasets[0], val_subdatasets[0], first_train_stats
+
+    from torch.utils.data import ConcatDataset as _ConcatDataset
+    ref_mean = train_subdatasets[0].inp_mean
+    ref_var  = train_subdatasets[0].inp_var
+    for d in train_subdatasets + val_subdatasets:
+        _set_stats(d, ref_mean, ref_var)
+
+    train_dataset = _ConcatDataset(train_subdatasets)
+    val_dataset   = _ConcatDataset(val_subdatasets)
+    train_dataset.inp_mean = ref_mean
+    train_dataset.inp_var  = ref_var
+    val_dataset.inp_mean   = ref_mean
+    val_dataset.inp_var    = ref_var
+
+    return train_dataset, val_dataset, first_train_stats
 
 
 def main():
@@ -255,7 +294,12 @@ def main():
     )
     parser.add_argument(
         "--input_step_idx", type=int, default=0,
-        help="Number of solver warm-up steps before the NN input",
+        help="Single trajectory step to use as NN input (use --input_step_indices for multiple)",
+    )
+    parser.add_argument(
+        "--input_step_indices", type=int, nargs="+", default=None,
+        help="List of trajectory steps to use as NN inputs (e.g. --input_step_indices 0 5 10). "
+             "Overrides --input_step_idx when provided.",
     )
     parser.add_argument(
         "--train_ic_dict", type=str, default=None,
@@ -297,24 +341,19 @@ def main():
     train_ic_dict = parse_ic_dict(known_args.train_ic_dict) if known_args.train_ic_dict else None
     val_ic_dict = parse_ic_dict(known_args.val_ic_dict) if known_args.val_ic_dict else None
 
+    step_indices = known_args.input_step_indices if known_args.input_step_indices is not None \
+        else [known_args.input_step_idx]
+
     train_dataset, val_dataset, train_stats = create_datasets(
         config, device,
         train_ic_dict=train_ic_dict,
         val_ic_dict=val_ic_dict,
         n_rollout_steps=known_args.n_rollout_steps,
-        input_step_idx=known_args.input_step_idx,
+        input_step_indices=step_indices,
     )
 
     # Overwrite val stats with train stats so both datasets use identical normalization.
-    # Must propagate to sub.base_dataset: MultiStepTKdVDataset.__getitem__ reads
-    # self.base_dataset.inp_mean (TKdVPDEDataset), not self.inp_mean.
-    for attr in ("inp_mean", "inp_var"):
-        val = getattr(train_dataset, attr)
-        setattr(val_dataset, attr, val)
-        for sub in val_dataset.datasets:
-            setattr(sub, attr, val)
-            if hasattr(sub, "base_dataset"):
-                setattr(sub.base_dataset, attr, val)
+    _set_stats(val_dataset, train_dataset.inp_mean, train_dataset.inp_var)
 
     # Save normalization stats alongside checkpoints.
     stats_save_dir = config["training"]["save_dir"]
@@ -322,7 +361,7 @@ def main():
     torch.save({
         "inp_mean": train_dataset.inp_mean.cpu(),
         "inp_var": train_dataset.inp_var.cpu(),
-        "input_step_idx": known_args.input_step_idx,
+        "input_step_indices": step_indices,
     }, os.path.join(stats_save_dir, "stats.pt"))
     per_ic_json = [
         {
@@ -336,7 +375,7 @@ def main():
         json.dump({
             "inp_mean": train_dataset.inp_mean.cpu().tolist(),
             "inp_var": train_dataset.inp_var.cpu().tolist(),
-            "input_step_idx": known_args.input_step_idx,
+            "input_step_indices": step_indices,
             "per_ic": per_ic_json,
         }, _f, indent=2)
     print(f"Saved normalization stats to {stats_save_dir}/stats.{{pt,json}}")
